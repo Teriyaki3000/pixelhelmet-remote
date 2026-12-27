@@ -99,7 +99,7 @@
       if (!rxChar) return log("Nicht verbunden.");
       try {
         const b = new TextEncoder().encode(cmd);
-        rxChar.writeValueWithoutResponse ? await rxChar.writeValueWithoutResponse(b) : await rxChar.writeValue(b);
+        await rxChar.writeValue(b);
       } catch (e) { log("Fehler: " + e.message); }
     }
 
