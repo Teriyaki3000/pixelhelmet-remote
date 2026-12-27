@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PixelHelmet Remote</title>
+  <style>
+    :root { --bg:#0c0f14; --panel:#151a22; --btn:#1e2634; --text:#eef2f7; --muted:#9aa6b8; --accent:#38bdf8; --ok:#22c55e; --err:#ef4444; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,system-ui,sans-serif; background:var(--bg); color:var(--text); padding:14px; }
+    .wrap { max-width:720px; margin:0 auto; display:grid; gap:12px; }
+    .bar, .box { background:var(--panel); border:1px solid rgba(255,255,255,.09); border-radius:14px; padding:12px 14px; }
+    .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
+    .status { display:flex; align-items:center; gap:8px; font-size:.9rem; }
+    .dot { width:10px; height:10px; border-radius:50%; background:var(--err); }
+    .dot.on { background:var(--ok); }
+    button, input { font:inherit; color:var(--text); background:var(--btn); border:1px solid rgba(255,255,255,.12); border-radius:10px; padding:9px 12px; }
+    button { cursor:pointer; }
+    button.primary { background:#0284c7; border:none; font-weight:600; }
+    button.active { outline:2px solid var(--accent); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:8px; }
+    .mode { text-align:left; display:grid; gap:2px; padding:12px; }
+    .mode small { color:var(--accent); font-weight:700; }
+    .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    .edit-row { display:grid; grid-template-columns:auto 68px 1fr auto auto; gap:6px; align-items:center; margin-top:6px; }
+    .edit-row input[type="text"] { width:100%; padding:6px 8px; }
+    .log { font-family:ui-monospace,monospace; font-size:.8rem; color:var(--muted); max-height:110px; overflow:auto; white-space:pre-line; }
+    .hidden { display:none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="bar">
+      <div class="status"><span id="dot" class="dot"></span><span id="st">Getrennt</span></div>
+      <div class="row">
+        <button id="conn" class="primary">Verbinden</button>
+        <button id="editBtn">Layout</button>
+      </div>
+    </div>
+
+    <div class="box">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+        <strong>Modi</strong>
+        <div class="row">
+          <button id="nextBtn">Next (N)</button>
+          <button id="autoBtn">Auto (A)</button>
+        </div>
+      </div>
+      <div id="grid" class="grid"></div>
+    </div>
+
+    <div class="box" style="display:grid;gap:10px;">
+      <div class="row">
+        <label style="flex:1;">Helligkeit: <span id="bVal">25</span>/51
+          <input id="bRange" type="range" min="0" max="51" value="25" style="width:100%;" />
+        </label>
+      </div>
+      <div class="row">
+        <input id="txt" type="text" placeholder="Scrolltext..." style="flex:1;min-width:160px;" />
+        <button id="sendTxt" class="primary">Senden</button>
+      </div>
+      <div class="row" id="colors"></div>
+    </div>
+
+    <div id="editor" class="box hidden">
+      <div class="row" style="justify-content:space-between;">
+        <strong>Layout bearbeiten</strong>
+        <div class="row">
+          <button id="addBtn">+ Modus</button>
+          <button id="resetBtn">Reset</button>
+        </div>
+      </div>
+      <div id="editList"></div>
+    </div>
+
+    <div class="box log" id="log">Bereit.</div>
+  </div>
+
+  <script>
+    const SVC = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+    const RX  = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+    const KEY = "pixelhelmet_modes_v1";
+    const DEF = [
+      {label:"Club VU",cmd:"M0",on:true},{label:"Light Cycles",cmd:"M1",on:true},
+      {label:"Knight Rider",cmd:"M2",on:true},{label:"Matrix",cmd:"M3",on:true},
+      {label:"Fire",cmd:"M4",on:true},{label:"Pac-Man",cmd:"M5",on:true},
+      {label:"Rainbow",cmd:"M6",on:true},{label:"Scroll Text",cmd:"M7",on:true},
+      {label:"Single Eye",cmd:"M8",on:true},{label:"Eyes",cmd:"M9",on:true},
+      {label:"Heartbeat",cmd:"M10",on:true}
+    ];
+    let modes = JSON.parse(localStorage.getItem(KEY) || "null") || structuredClone(DEF);
+    let active = "M0", auto = false, rxChar = null;
+    const $ = id => document.getElementById(id);
+    const log = m => { $("log").textContent += "\n" + m; $("log").scrollTop = $("log").scrollHeight; };
+    const save = () => localStorage.setItem(KEY, JSON.stringify(modes));
+
+    async function send(cmd) {
+      log("TX → " + cmd);
+      if (!rxChar) return log("Nicht verbunden.");
+      try {
+        const b = new TextEncoder().encode(cmd);
+        rxChar.writeValueWithoutResponse ? await rxChar.writeValueWithoutResponse(b) : await rxChar.writeValue(b);
+      } catch (e) { log("Fehler: " + e.message); }
+    }
+
+    function renderGrid() {
+      $("grid").innerHTML = "";
+      modes.filter(m => m.on).forEach(m => {
+        const b = document.createElement("button");
+        b.className = "mode" + (active === m.cmd ? " active" : "");
+        b.innerHTML = `<small>${m.cmd}</small><span>${m.label}</span>`;
+        b.onclick = () => { active = m.cmd; renderGrid(); send(m.cmd); };
+        $("grid").appendChild(b);
+      });
+    }
+
+    function renderEditor() {
+      $("editList").innerHTML = "";
+      modes.forEach((m, i) => {
+        const r = document.createElement("div");
+        r.className = "edit-row";
+        r.innerHTML = `<input type="checkbox" ${m.on?"checked":""}><input type="text" value="${m.cmd}"><input type="text" value="${m.label}"><button>↑</button><button>↓</button>`;
+        const [chk, cmd, lbl, up, dn] = r.children;
+        chk.onchange = () => { m.on = chk.checked; save(); renderGrid(); };
+        cmd.onchange = () => { m.cmd = cmd.value.trim().toUpperCase(); save(); renderGrid(); };
+        lbl.oninput  = () => { m.label = lbl.value; save(); renderGrid(); };
+        up.onclick   = () => { if (i>0) { [modes[i-1],modes[i]]=[modes[i],modes[i-1]]; save(); renderEditor(); renderGrid(); } };
+        dn.onclick   = () => { if (i<modes.length-1) { [modes[i+1],modes[i]]=[modes[i],modes[i+1]]; save(); renderEditor(); renderGrid(); } };
+        $("editList").appendChild(r);
+      });
+    }
+
+    [["C0","Blau"],["C1","Rot"],["C2","Grün"],["C3","Gold"],["C4","Lila"],["C5","Weiß"]].forEach(([c,n]) => {
+      const b = document.createElement("button");
+      b.textContent = n;
+      b.onclick = () => send(c);
+      $("colors").appendChild(b);
+    });
+
+    $("conn").onclick = async () => {
+      if (!navigator.bluetooth) return log("Kein Web Bluetooth hier.");
+      try {
+        const dev = await navigator.bluetooth.requestDevice({ filters:[{name:"PixelHelmet"}], optionalServices:[SVC] });
+        dev.addEventListener("gattserverdisconnected", () => { rxChar=null; $("dot").classList.remove("on"); $("st").textContent="Getrennt"; });
+        const srv = await dev.gatt.connect();
+        const svc = await srv.getPrimaryService(SVC);
+        rxChar = await srv ? await svc.getCharacteristic(RX) : null;
+        $("dot").classList.add("on"); $("st").textContent = "Verbunden"; log("Verbunden.");
+      } catch (e) { log("Verbindung: " + e.message); }
+    };
+    $("editBtn").onclick = () => { $("editor").classList.toggle("hidden"); renderEditor(); };
+    $("nextBtn").onclick = () => send("N");
+    $("autoBtn").onclick = () => { auto = !auto; $("autoBtn").classList.toggle("active", auto); send("A"); };
+    $("bRange").oninput = e => { $("bVal").textContent = e.target.value; send("B" + e.target.value); };
+    $("sendTxt").onclick = () => { if ($("txt").value.trim()) send("T" + $("txt").value.trim()); };
+    $("addBtn").onclick = () => { modes.push({label:"Neu",cmd:"M0",on:true}); save(); renderEditor(); renderGrid(); };
+    $("resetBtn").onclick = () => { modes = structuredClone(DEF); save(); renderEditor(); renderGrid(); };
+
+    renderGrid();
+  </script>
+</body>
+</html>
